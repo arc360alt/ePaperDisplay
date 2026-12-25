@@ -1,0 +1,17 @@
+[package]
+name = "inkdeck"
+description = "Drag-and-drop dashboard designer for the CrowPanel 5.79\" e-paper display"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
+image = { version = "0.25", default-features = false }
+inkdeck-core = { path = "../core" }
+unicode-segmentation = "1"
+
+[dev-dependencies]
+gpui = { version = "0.3", features = ["test-support"] }

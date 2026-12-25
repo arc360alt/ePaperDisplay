@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/app"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+
+[profile.dev]
+debug = "line-tables-only"
+# The renderer and UI toolkit are unusably slow unoptimised.
+[profile.dev.package."*"]
+opt-level = 2
+[profile.dev.package.inkdeck-core]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -1,0 +1,23 @@
+name: build
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libssl-dev
+      - run: cargo test -p inkdeck-core
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inkdeck-${{ runner.os }}
+          path: |
+            target/release/inkdeck
+            target/release/inkdeck-cli
+            target/release/inkdeck.exe
+            target/release/inkdeck-cli.exe
