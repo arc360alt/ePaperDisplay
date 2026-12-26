@@ -32,7 +32,7 @@ pub struct Studio {
     pub modal: Option<Modal>,
     pub inputs: HashMap<String, Entity<TextInput>>,
     subs: HashMap<String, Subscription>,
-    pusher: Pusher,
+    pub pusher: Pusher,
     scene: usize,
     on_display: usize,
     selected: Option<u64>,
@@ -410,6 +410,7 @@ impl Studio {
         let (dot, text) = match &self.status {
             Status::Offline => (BAD, if self.project.settings.setup_done { "Display not connected" } else { "No display set up" }.to_string()),
             Status::Connecting(s) => (0xb87a00, s.clone()),
+            Status::Usb(i) | Status::Wifi(i) if i.asleep => (MUTED, "Display hibernating".into()),
             Status::Usb(i) if !i.display_ok => (BAD, "Connected, but the panel is not responding".into()),
             Status::Usb(_) => (GOOD, if self.synced { "On USB, up to date" } else { "On USB, updating" }.into()),
             Status::Wifi(i) => (GOOD, format!("On Wi-Fi ({} dBm), {}", i.rssi, if self.synced { "up to date" } else { "updating" })),
@@ -601,6 +602,32 @@ impl Studio {
                     let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
                     cx.spawn(async move |this, cx| if let Ok(Ok(Some(p))) = rx.await && let Some(p) = p.first() { let p = p.to_string_lossy().to_string(); let _ = this.update(cx, |t, cx| set(t, p, cx)); }).detach();
                 }))).into_any_element()
+            }
+            FieldKind::Sensors => {
+                // Every sensor this computer has, plus any chosen earlier that it no longer reports.
+                let picked: Vec<String> = widgets::chosen(&val).into_iter().map(String::from).collect();
+                let mut found = self.engine.snap.read().unwrap().sys.temps.clone();
+                found.sort_by(|a, b| a.0.cmp(&b.0));
+                found.dedup_by(|a, b| a.0 == b.0);
+                let mut names: Vec<(String, Option<f32>)> = found.into_iter().map(|(n, v)| (n, Some(v))).collect();
+                for p in &picked { if !names.iter().any(|n| &n.0 == p) { names.push((p.clone(), None)); } }
+                let mut list = div().flex().flex_col().gap(px(1.));
+                if names.is_empty() { list = list.child(caption("This computer reports no temperature sensors.")); }
+                for (i, (name, v)) in names.into_iter().enumerate() {
+                    let on = picked.contains(&name);
+                    let reading = v.map_or("not found".into(), |c| self.project.settings.pc_temp(c));
+                    let picked = picked.clone();
+                    list = list.child(div().id(("sensor", i)).flex().items_center().gap(px(7.)).px(px(6.)).py(px(4.)).rounded(px(5.)).cursor_pointer().hover(|s| s.bg(rgb(HOVER)))
+                        .child(icon(if on { '\u{e834}' } else { '\u{e835}' }, 18.))
+                        .child(div().flex_1().min_w(px(0.)).text_size(px(13.)).truncate().child(name.clone()))
+                        .child(caption(&reading))
+                        .on_click(cx.listener(move |t, _, _, cx| {
+                            let mut p = picked.clone();
+                            match p.iter().position(|x| *x == name) { Some(k) => { p.remove(k); } None => p.push(name.clone()) }
+                            set(t, p.join("\n"), cx)
+                        })));
+                }
+                row.child(list).child(caption("Shown in the order you tick them.")).into_any_element()
             }
             FieldKind::Text | FieldKind::Live | FieldKind::Entity => {
                 let live = f.kind == FieldKind::Live;

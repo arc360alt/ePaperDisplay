@@ -67,3 +67,16 @@ impl Pusher {
         true
     }
 }
+
+/// What stays on the glass while the display hibernates. E-paper keeps it with the power off.
+pub fn sleep_screen() -> Canvas {
+    let mut c = Canvas::new(W, H);
+    let (icon, gap) = (84, 28);
+    let title = 46.0;
+    let tw = (Canvas::text_width("Hibernating", title, Weight::Bold) as i32).max(Canvas::text_width("Press any button to wake", 20.0, Weight::Medium) as i32);
+    let x = (W - icon - gap - tw) / 2;
+    c.icon('\u{ef44}', x, (H - icon) / 2, icon, true);
+    c.text_in("Hibernating", (x + icon + gap, H / 2 - 52, tw, 56), title, Weight::Bold, Align::Left);
+    c.text_in("Press any button to wake", (x + icon + gap, H / 2 + 10, tw, 28), 20.0, Weight::Medium, Align::Left);
+    c
+}

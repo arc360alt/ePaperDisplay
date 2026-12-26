@@ -1,6 +1,6 @@
 //! One background thread owns the display. It keeps a connection up over Wi-Fi or USB, and
 //! brings the panel's stored scenes in line with whatever frames it was last given.
-use crate::{flash, protocol::{Decoder, Packet, Spot, controls_body, encode, frame_body, msg, proof, read_control}};
+use crate::{flash, protocol::{Decoder, Packet, Spot, controls_body, encode, frame_body, msg, proof, read_control, sleep_body}};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{
@@ -14,14 +14,16 @@ use std::{
 pub const USB_BAUD: u32 = 230_400;
 
 #[derive(Clone, Default, Debug, PartialEq)]
-pub struct Info { pub id: String, pub name: String, pub version: String, pub ip: String, pub ssid: String, pub rssi: i32, pub display_ok: bool, pub paired: bool, pub scene: usize, pub scenes: usize, pub refreshes: u64, pub proto: u64 }
+pub struct Info { pub id: String, pub name: String, pub version: String, pub ip: String, pub ssid: String, pub rssi: i32, pub display_ok: bool, pub paired: bool, pub scene: usize, pub scenes: usize, pub refreshes: u64, pub proto: u64,
+    /// Hibernating: the panel is off and the display only waits to be woken.
+    pub asleep: bool }
 impl Info {
     fn parse(b: &[u8]) -> Result<Self> {
         let v: Value = serde_json::from_slice(b)?;
         if v["product"] != "inkdeck" { bail!("not an Inkdeck display"); }
         let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
         Ok(Info { id: s("id"), name: s("name"), version: s("version"), ip: s("ip"), ssid: s("ssid"), rssi: v["rssi"].as_i64().unwrap_or(0) as i32, display_ok: v["display_ok"].as_bool().unwrap_or(false),
-            paired: v["paired"].as_bool().unwrap_or(false), scene: v["scene"].as_u64().unwrap_or(0) as usize, scenes: v["scenes"].as_u64().unwrap_or(0) as usize, refreshes: v["refreshes"].as_u64().unwrap_or(0), proto: v["proto"].as_u64().unwrap_or(1) })
+            paired: v["paired"].as_bool().unwrap_or(false), scene: v["scene"].as_u64().unwrap_or(0) as usize, scenes: v["scenes"].as_u64().unwrap_or(0) as usize, refreshes: v["refreshes"].as_u64().unwrap_or(0), proto: v["proto"].as_u64().unwrap_or(1), asleep: v["asleep"].as_bool().unwrap_or(false) })
     }
 }
 
@@ -43,6 +45,9 @@ pub enum Cmd {
     Show(usize),
     Settings { full_every: u32, flip: bool },
     Identify,
+    /// Leave this image on the panel, switch it off and wait, using as little power as possible.
+    Hibernate(Vec<u8>),
+    Wake,
     Scan,
     Join { ssid: String, pass: String, token: String },
     Forget,
@@ -229,6 +234,19 @@ impl Worker {
             Cmd::Show(i) => { let c = self.need()?; c.send(msg::SHOW, &[i as u8, 0])?; c.info.scene = i; }
             Cmd::Settings { full_every, flip } => { self.settings = Some((full_every, flip)); self.push_settings(full_every, flip)?; }
             Cmd::Identify => self.need()?.send(msg::IDENTIFY, &[])?,
+            Cmd::Hibernate(bits) => {
+                let c = self.need()?;
+                if c.info.proto < 3 { bail!("This display's firmware is too old to hibernate. Connect it with USB and run setup to update it."); }
+                c.send(msg::SLEEP, &sleep_body(Some(&bits)))?;
+                c.info.asleep = true;
+                self.show_info();
+            }
+            Cmd::Wake => {
+                let c = self.need()?;
+                c.send(msg::SLEEP, &sleep_body(None))?;
+                c.info.asleep = false;
+                self.show_info();
+            }
             Cmd::Scan => {
                 let r = self.usb_conn().and_then(|c| c.write(msg::WIFI_SCAN, &[]));
                 match r { Ok(_) => self.scanning = Some(Instant::now()), Err(e) => { self.emit(Event::Nets(vec![])); return Err(e); } }
@@ -270,12 +288,14 @@ impl Worker {
 
     fn service(&mut self) -> Result<()> {
         let c = self.conn.as_mut().unwrap();
+        let was_asleep = c.info.asleep;
         c.pump()?;
         while let Some(p) = c.inbox.pop_front() {
             match p.kind {
                 msg::EVENT => if let Ok(v) = serde_json::from_slice::<Value>(&p.body) {
                     if let Some(s) = v["scene"].as_u64() { c.info.scene = s as usize; let _ = self.tx.send(Event::Scene(s as usize)); }
                     if let Some(k) = v["key"].as_str() { let _ = self.tx.send(Event::Key(k.into())); }
+                    if let Some(a) = v["asleep"].as_bool() { c.info.asleep = a; }   // woken by a key on the display
                 },
                 msg::CONTROL => {
                     let token = if c.usb { None } else { Some(self.target.token.as_str()) };
@@ -307,7 +327,8 @@ impl Worker {
         if self.scanning.is_some_and(|t| t.elapsed() > Duration::from_secs(20)) { self.scanning = None; let _ = self.tx.send(Event::Nets(vec![])); }
         if self.joining.is_some_and(|t| t.elapsed() > Duration::from_secs(35)) { self.joining = None; let _ = self.tx.send(Event::Joined(Err("The display did not answer.".into()))); }
 
-        if !self.frames.is_empty() {
+        // Nothing goes out while it hibernates: every message wakes its radio.
+        if !self.frames.is_empty() && !c.info.asleep {
             if self.sent.len() != self.frames.len() {
                 c.send(msg::SCENES, &[self.frames.len() as u8])?;
                 self.sent.resize(self.frames.len(), None);
@@ -335,7 +356,7 @@ impl Worker {
                 self.last_ping = Instant::now();
             }
         }
-        if self.last_ping.elapsed() > Duration::from_secs(8) {
+        if self.last_ping.elapsed() > Duration::from_secs(if c.info.asleep { 30 } else { 8 }) {
             self.last_ping = Instant::now();
             let p = c.request(msg::PING, &[], msg::PONG, Duration::from_secs(2)).or_else(|_| c.request(msg::PING, &[], msg::PONG, Duration::from_secs(4)))?;
             let v: Value = serde_json::from_slice(&p.body)?;
@@ -345,10 +366,12 @@ impl Worker {
             c.info.ip = v["ip"].as_str().unwrap_or("").into();
             c.info.display_ok = v["display_ok"].as_bool().unwrap_or(false);
             c.info.refreshes = v["refreshes"].as_u64().unwrap_or(0);
+            c.info.asleep = v["asleep"].as_bool().unwrap_or(false);
             let s = v["scene"].as_u64().unwrap_or(0) as usize;
             if s != c.info.scene { c.info.scene = s; let _ = self.tx.send(Event::Scene(s)); }
             self.show_info();
         }
+        if self.conn.as_ref().is_some_and(|c| c.info.asleep != was_asleep) { self.show_info(); }
         Ok(())
     }
 }

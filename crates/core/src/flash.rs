@@ -4,7 +4,7 @@ use espflash::{connection::{Connection, ResetAfterOperation, ResetBeforeOperatio
 use serialport::{SerialPortInfo, SerialPortType, UsbPortInfo};
 use std::time::Duration;
 
-pub const FIRMWARE_VERSION: &str = "1.1.0";
+pub const FIRMWARE_VERSION: &str = "1.2.0";
 /// The settings partition at 0x9000 is deliberately left alone, so Wi-Fi survives an update.
 const PARTS: [(u32, &[u8]); 4] = [
     (0x0000, include_bytes!("../../../assets/firmware/bootloader.bin")),

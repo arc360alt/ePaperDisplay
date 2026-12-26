@@ -11,4 +11,6 @@ bool begin();
 // Full refresh: flashes, removes ghosting (~2 s). Partial: only changed pixels move (~0.5 s).
 // Returns false if the panel never released BUSY.
 bool show(const uint8_t *image, bool full, bool flip);
+// Deep sleep and panel power off. The glass keeps its picture; the next show() powers it up again.
+void sleep();
 }

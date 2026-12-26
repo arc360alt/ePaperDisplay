@@ -3,7 +3,7 @@ pub mod msg {
     pub const HELLO: u8 = 0x01; pub const GET_INFO: u8 = 0x02; pub const WIFI_SCAN: u8 = 0x03; pub const WIFI_SET: u8 = 0x04;
     pub const FRAME: u8 = 0x05; pub const SCENES: u8 = 0x06; pub const SHOW: u8 = 0x07; pub const PING: u8 = 0x08;
     pub const SETTINGS: u8 = 0x09; pub const IDENTIFY: u8 = 0x0A; pub const WIFI_FORGET: u8 = 0x0B;
-    pub const CONTROLS: u8 = 0x0C; pub const KEY: u8 = 0x0D;
+    pub const CONTROLS: u8 = 0x0C; pub const KEY: u8 = 0x0D; pub const SLEEP: u8 = 0x0E;
     pub const ACK: u8 = 0x80; pub const INFO: u8 = 0x81; pub const CHALLENGE: u8 = 0x82; pub const SCAN_RESULT: u8 = 0x83;
     pub const WIFI_RESULT: u8 = 0x84; pub const PONG: u8 = 0x88; pub const EVENT: u8 = 0x90; pub const CONTROL: u8 = 0x91;
 }
@@ -77,6 +77,15 @@ pub fn frame_body(scene: u8, full: bool, bits: &[u8]) -> Vec<u8> {
     let (enc, data) = if pk.len() < bits.len() { (1, pk.as_slice()) } else { (0, bits) };
     let mut v = vec![scene, if full { 2 } else { 0 }, enc];
     v.extend(data);
+    v
+}
+
+/// SLEEP payload: 1, encoding, pixels of the screen to leave up while hibernating; or 0 to wake.
+pub fn sleep_body(bits: Option<&[u8]>) -> Vec<u8> {
+    let Some(bits) = bits else { return vec![0] };
+    let mut v = frame_body(0, true, bits);
+    v.drain(..2);
+    v.insert(0, 1);
     v
 }
 

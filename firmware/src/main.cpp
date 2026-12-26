@@ -13,7 +13,7 @@
 #include "epd.h"
 #include "link.h"
 
-static const char *VERSION = "1.1.0";
+static const char *VERSION = "1.2.0";
 static const uint16_t TCP_PORT = 7979;
 static const int MAX_SCENES = 16;
 static const uint32_t OFFLINE_AFTER_MS = 180000;
@@ -33,6 +33,11 @@ static int sceneCount = 0, active = 0;
 static bool dirty = false, wantFull = false, offline = false, identify = false;
 static int fullEvery = 40;
 static bool flip = false;
+// Hibernating: the panel shows `sleepImg` with its power off, the CPU and radio idle, and the
+// display only waits for SLEEP 0 or a key to wake it.
+static volatile bool asleep = false;
+static bool showSleep = false;
+static uint8_t *sleepImg = nullptr;
 static volatile bool displayOk = false;
 static volatile uint32_t refreshes = 0;
 static volatile uint32_t lastContact = 0;
@@ -71,6 +76,7 @@ static int stepControl(int from, int dir) {      // next one on this scene, wrap
   }
   return -1;
 }
+static void wake() { asleep = showSleep = false; dirty = wantFull = true; }
 static void setFocus(bool on) {
   if (on && findControl() < 0) {
     int i = stepControl(-1, 1);
@@ -103,7 +109,7 @@ static void sendJson(Link &l, uint8_t type, uint8_t seq, const JsonDocument &d) 
 
 static void sendInfo(Link &l, uint8_t seq) {
   JsonDocument d;
-  d["product"] = "inkdeck"; d["version"] = VERSION; d["proto"] = 2;
+  d["product"] = "inkdeck"; d["version"] = VERSION; d["proto"] = 3;
   d["id"] = hostName; d["name"] = deviceName;
   d["w"] = EPD_W; d["h"] = EPD_H; d["max_scenes"] = MAX_SCENES;
   d["paired"] = token.length() > 0;
@@ -112,13 +118,14 @@ static void sendInfo(Link &l, uint8_t seq) {
   d["port"] = TCP_PORT; d["rssi"] = WiFi.RSSI();
   d["display_ok"] = (bool)displayOk; d["refreshes"] = (uint32_t)refreshes;
   { Guard g; d["scene"] = active; d["scenes"] = sceneCount; }
+  d["asleep"] = (bool)asleep;
   d["heap"] = ESP.getFreeHeap(); d["psram"] = ESP.getFreePsram();
   sendJson(l, INFO, seq, d);
 }
 
 static void broadcast(const char *k, const char *name, int scene) {
   JsonDocument d;
-  d["event"] = k; if (name) d["key"] = name; d["scene"] = scene;
+  d["event"] = k; if (name) d["key"] = name; d["scene"] = scene; d["asleep"] = (bool)asleep;
   if (everContacted) sendJson(usb, EVENT, 0, d);
   if (tcp.io && tcp.authed) sendJson(tcp, EVENT, 0, d);
 }
@@ -192,6 +199,7 @@ static void onMessage(Link &l, uint8_t type, uint8_t seq, const uint8_t *p, size
       JsonDocument d;
       { Guard g; d["scene"] = active; d["scenes"] = sceneCount; if (focused) d["focus"] = selected; }
       d["rssi"] = WiFi.RSSI(); d["refreshes"] = (uint32_t)refreshes; d["display_ok"] = (bool)displayOk;
+      d["asleep"] = (bool)asleep;
       d["ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "";
       sendJson(l, PONG, seq, d);
       break;
@@ -264,6 +272,18 @@ static void onMessage(Link &l, uint8_t type, uint8_t seq, const uint8_t *p, size
       if (prefs.getInt("full", -1) != fullEvery) prefs.putInt("full", fullEvery);
       if (prefs.getBool("flip", false) != flip) prefs.putBool("flip", flip);
       l.ack(type, seq, 0);
+      break;
+    }
+    case SLEEP: {                // 1, encoding, image to leave on the glass; or 0 to wake
+      if (n < 1) { l.ack(type, seq, 1); break; }
+      if (!p[0]) { { Guard g; if (asleep) wake(); } l.ack(type, seq, 0); break; }
+      if (asleep) { l.ack(type, seq, 0); break; }     // the display task may be drawing sleepImg
+      static uint8_t *img = (uint8_t *)ps_malloc(EPD_BYTES);
+      bool ok = img && n >= 2;
+      if (ok && p[1] == 1) ok = unpack(p + 2, n - 2, img);
+      else if (ok) { ok = n - 2 == EPD_BYTES; if (ok) memcpy(img, p + 2, EPD_BYTES); }
+      if (ok) { Guard g; sleepImg = img; asleep = showSleep = true; focused = false; }
+      l.ack(type, seq, ok ? 0 : 1);
       break;
     }
     case IDENTIFY: { Guard g; identify = dirty = true; } l.ack(type, seq, 0); break;
@@ -364,6 +384,11 @@ static void pollWifi() {
 // ---- tasks -----------------------------------------------------------------------------------
 static void press(const char *name) {
   KeyEvent e = {"key", name, 0, 0, false};
+  {
+    Guard g;   // any key wakes it, and does nothing else
+    if (asleep) { wake(); e = {"wake", nullptr, active, 0, false}; lastKey = millis(); }
+  }
+  if (e.name == nullptr) { xQueueSend(events, &e, 0); return; }
   auto is = [&](const char *k) { return !strcmp(name, k); };
   {
     Guard g;
@@ -397,7 +422,7 @@ static void keyTask(void *) {
       if (low == k.down) { k.count = 0; continue; }
       if (++k.count >= 4) { k.down = low; k.count = 0; if (low) press(k.name); }
     }
-    vTaskDelay(pdMS_TO_TICKS(4));
+    vTaskDelay(pdMS_TO_TICKS(asleep ? 20 : 4));
   }
 }
 
@@ -435,6 +460,13 @@ static void displayTask(void *) {
   int partials = 0;
   if (displayOk) displayOk = epd::show(BOOT_IMAGE, true, flip);
   for (;;) {
+    bool nap, napShow, napFlip;
+    { Guard g; nap = asleep; napShow = showSleep; showSleep = false; napFlip = flip; }
+    if (nap) {
+      if (napShow && displayOk) { displayOk = epd::show(sleepImg, true, napFlip); refreshes++; partials = 0; epd::sleep(); }
+      vTaskDelay(pdMS_TO_TICKS(50));
+      continue;
+    }
     bool go = false, full = false, ident = false, fl = false;
     {
       Guard g;
@@ -497,5 +529,12 @@ void loop() {
   while (xQueueReceive(events, &e, 0)) {
     if (!strcmp(e.kind, "control")) sendControl(e.id, e.on); else broadcast(e.kind, e.name, e.scene);
   }
-  delay(2);
+  // Hibernating: slow the CPU and let the radio doze between beacons, staying on the network to hear "wake".
+  static bool dozing = false;
+  if (asleep != dozing) {
+    dozing = asleep;
+    setCpuFrequencyMhz(dozing ? 80 : 240);
+    WiFi.setSleep(dozing ? WIFI_PS_MAX_MODEM : WIFI_PS_MIN_MODEM);
+  }
+  delay(dozing ? 20 : 2);
 }

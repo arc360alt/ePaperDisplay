@@ -9,7 +9,7 @@ Needs Rust 1.100 or newer (`rustup` picks it up from `rust-toolchain.toml`).
     cargo run --release -p inkdeck          # the app
     packaging/macos.sh                      # builds dist/Inkdeck.app
 
-On Linux, see `packaging/linux.md` first. `.github/workflows/build.yml` builds for macOS, Windows and Linux.
+On Linux, see `packaging/linux.md` first. `.github/workflows/build.yml` builds for Windows and Linux. Pushing a tag such as `v1.0.0` runs `.github/workflows/release.yml`, which publishes both as a GitHub release.
 
 On first start the setup window finds the display on USB, installs the firmware, joins Wi-Fi and pairs the two. After that the cable is only needed for power.
 
@@ -25,6 +25,8 @@ The computer draws every page and sends finished black-and-white images to the d
 | Exit | full refresh, clears ghosting |
 
 If the USB port is in the way, stand the display the other way up and set Settings → Display → Orientation to "Upside down". The picture turns over and the dial direction follows.
+
+To save battery when you are not using it, press Hibernate in Settings → Power. The display leaves a "Hibernating" screen up, switches the panel off and only listens for a signal to wake. Turn on, in the same place, or any button on the display, brings it back.
 
 ### Controlling Home Assistant from the display
 

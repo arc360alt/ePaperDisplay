@@ -10,6 +10,7 @@ SPIClass bus(FSPI);
 SPISettings spiCfg(10000000, MSBFIRST, SPI_MODE0);
 uint8_t *cur, *prev, *mem;   // each holds both halves: [0, HALF_BYTES) master, rest slave
 bool havePrev = false;
+bool powered = false;
 
 void cmd(uint8_t c) {
   digitalWrite(PIN_DC, LOW); digitalWrite(PIN_CS, LOW);
@@ -85,7 +86,7 @@ void arrange(const uint8_t *img, bool flip) {
 }  // namespace
 
 bool epd::begin() {
-  pinMode(PIN_PWR, OUTPUT); digitalWrite(PIN_PWR, HIGH);
+  pinMode(PIN_PWR, OUTPUT); digitalWrite(PIN_PWR, HIGH); powered = true;
   pinMode(PIN_CS, OUTPUT); digitalWrite(PIN_CS, HIGH);
   pinMode(PIN_DC, OUTPUT); pinMode(PIN_RST, OUTPUT); pinMode(PIN_BUSY, INPUT);
   size_t n = MEM_STRIDE * EPD_H;
@@ -99,6 +100,10 @@ bool epd::begin() {
 
 bool epd::show(const uint8_t *image, bool full, bool flip) {
   if (!cur || !prev || !mem) return false;
+  if (!powered) {
+    digitalWrite(PIN_CS, HIGH); digitalWrite(PIN_PWR, HIGH); delay(20);
+    powered = true; havePrev = false;        // initPanel below resets it out of deep sleep
+  }
   arrange(image, flip);
   full = full || !havePrev;
   if (full && !initPanel()) return false;
@@ -113,4 +118,14 @@ bool epd::show(const uint8_t *image, bool full, bool flip) {
   std::swap(cur, prev);
   havePrev = true;
   return true;
+}
+
+void epd::sleep() {
+  if (!powered) return;
+  cmd(0x10, {0x01});             // deep sleep: only a hardware reset brings it back
+  delay(10);
+  // Keep the control lines low so they do not feed the unpowered panel.
+  digitalWrite(PIN_CS, LOW); digitalWrite(PIN_DC, LOW); digitalWrite(PIN_RST, LOW);
+  digitalWrite(PIN_PWR, LOW);
+  powered = false; havePrev = false;
 }

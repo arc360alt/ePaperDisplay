@@ -1,7 +1,7 @@
 //! Setup wizard and settings.
 use crate::{studio::Studio, ui::*};
 use gpui::{prelude::*, *};
-use inkdeck_core::{data, device::{Cmd, Event, Net, Status}, flash::{self, Port}, session::target};
+use inkdeck_core::{data, device::{Cmd, Event, Net, Status}, flash::{self, Port}, session::{sleep_screen, target}};
 use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
@@ -245,6 +245,7 @@ impl Studio {
                 .on_click(cx.listener(move |t, _, _, cx| { let s = &mut t.project.settings; (s.city, s.lat, s.lon) = (l.clone(), Some(a), Some(o)); if let Some(Modal::Settings(p)) = &mut t.modal { p.places.clear(); } t.forget_fields("set:city"); t.changed(cx) })));
         }
         let units = self.choice("units", &[("°C, km/h", false), ("°F, mph", true)], s.imperial, cx, |t, v| t.project.settings.imperial = v);
+        let pc_units = self.choice("pc-units", &[("°C", false), ("°F", true)], s.pc_fahrenheit, cx, |t, v| t.project.settings.pc_fahrenheit = v);
         let clock = self.choice("clock", &[("24-hour", true), ("12-hour", false)], s.clock24, cx, |t, v| t.project.settings.clock24 = v);
         let every = self.choice("every", &[("15 s", 15), ("30 s", 30), ("1 min", 60), ("5 min", 300), ("15 min", 900)], s.interval, cx, |t, v| t.project.settings.interval = v);
         let full = self.choice("full", &[("20", 20), ("40", 40), ("80", 80), ("200", 200)], s.full_every, cx, |t, v| t.project.settings.full_every = v);
@@ -252,12 +253,31 @@ impl Studio {
         let url = self.field("set:ha-url", Some(&s.ha_url), "http://homeassistant.local:8123", false, window, cx, |_, _, _, _| {});
         let tok = self.field("set:ha-token", Some(&s.ha_token), "Long-lived access token", true, window, cx, |_, _, _, _| {});
         col.child(row("Units", units)).child(row("Clock", clock)).child(rule())
+            .child(heading("Computer")).child(row("Temperatures", pc_units)).child(caption("For the Computer widgets' sensor readings. Weather uses the units above.")).child(rule())
             .child(heading("Home Assistant")).child(url).child(tok)
             .child(caption("Create the token in Home Assistant: your profile, Security, Long-lived access tokens. It is saved in your user folder on this computer and sent only to that address."))
             .child(div().flex().items_center().gap(px(10.)).child(button("ha", "Save and test", Look::Plain).on_click(cx.listener(|t, _, _, cx| t.test_ha(cx)))).children(p.ha_note.as_ref().map(|(m, bad)| div().flex_1().text_size(px(13.)).text_color(rgb(if *bad { BAD } else { INK })).child(m.clone()))))
             .child(rule()).child(heading("Display"))
             .child(row("Update data every", every)).child(caption("E-paper wears slightly with each refresh. One minute suits everyday use. Edits and new songs always appear right away."))
             .child(row("Full refresh after", full)).child(caption("Number of quick updates before a flashing refresh clears faint leftovers."))
-            .child(row("Orientation", flip)).child(caption("Turn the display around if the charging port is in the way. The dial direction follows.")).into_any_element()
+            .child(row("Orientation", flip)).child(caption("Turn the display around if the charging port is in the way. The dial direction follows."))
+            .child(rule()).child(heading("Power")).child(self.power_view(cx)).into_any_element()
+    }
+    fn power_view(&mut self, cx: &mut Context<Self>) -> Div {
+        let Some(asleep) = self.status.info().map(|i| i.asleep) else { return div().child(caption("Connect the display to hibernate it or turn it on.")) };
+        let off = |b: Stateful<Div>, dim: bool| b.when(dim, |b| b.opacity(0.4).cursor_default());
+        div().flex().flex_col().gap(px(8.))
+            .child(div().flex().gap(px(8.))
+                .child(off(button("hibernate", "Hibernate", Look::Plain), asleep).on_click(cx.listener(|t, _, _, cx| t.hibernate(true, cx))))
+                .child(off(button("wake", "Turn on", if asleep { Look::Primary } else { Look::Plain }), !asleep).on_click(cx.listener(|t, _, _, cx| t.hibernate(false, cx)))))
+            .child(caption(if asleep { "Hibernating. The screen is off and the display only listens for Turn on, or for any button on it." }
+                else { "Switches the screen off and leaves the display waiting for a signal to turn back on, so it uses very little battery. Any button on the display wakes it too." }))
+    }
+    pub fn hibernate(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(asleep) = self.status.info().map(|i| i.asleep) else { return };
+        if on == asleep { return; }
+        self.link.send(if on { Cmd::Hibernate(sleep_screen().pack()) } else { Cmd::Wake });
+        if !on { self.pusher.force(false); }      // bring the pages up to date
+        cx.notify();
     }
 }

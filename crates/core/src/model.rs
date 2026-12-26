@@ -22,7 +22,10 @@ pub struct Settings {
     pub city: String,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
+    /// Weather units.
     pub imperial: bool,
+    /// This computer's own temperatures, separately from the weather.
+    pub pc_fahrenheit: bool,
     pub clock24: bool,
     pub ha_url: String,
     pub ha_token: String,
@@ -39,9 +42,13 @@ pub struct Settings {
     pub usb_port: String,
     pub setup_done: bool,
 }
+impl Settings {
+    /// A computer sensor reading, in the unit chosen for those.
+    pub fn pc_temp(&self, c: f32) -> String { if self.pc_fahrenheit { format!("{:.0}°F", c * 1.8 + 32.0) } else { format!("{c:.0}°C") } }
+}
 impl Default for Settings {
     fn default() -> Self {
-        Self { city: String::new(), lat: None, lon: None, imperial: false, clock24: true, ha_url: String::new(), ha_token: String::new(),
+        Self { city: String::new(), lat: None, lon: None, imperial: false, pc_fahrenheit: false, clock24: true, ha_url: String::new(), ha_token: String::new(),
             interval: 60, full_every: 40, flip: false, token: String::new(), device_id: String::new(), device_addr: String::new(), usb_port: String::new(), setup_done: false }
     }
 }

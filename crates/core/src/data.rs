@@ -638,6 +638,6 @@ pub fn demo() -> (Snapshot, crate::model::Settings) {
 }
 pub fn demo_props(w: &mut crate::model::Widget) {
     let set: &[(&str, &str)] = match w.kind.as_str() { "ha_sensor" | "ha_gauge" | "ha_graph" => &[("entity", "sensor.living"), ("max", "30")], "ha_state" => &[("entity", "light.desk")], "ha_climate" => &[("entity", "climate.hall")],
-        "ha_list" => &[("entities", "sensor.living, sensor.power, light.desk, lock.front")], "json" => &[("url", "demo"), ("path", "data.0.price"), ("label", "Pi")], "command" => &[("command", "demo"), ("label", "Shell")], _ => &[] };
+        "ha_list" => &[("entities", "sensor.living, sensor.power, light.desk, lock.front")], "json" => &[("url", "demo"), ("path", "data.0.price"), ("label", "Pi")], "command" => &[("command", "demo"), ("label", "Shell")], "temp_pick" => &[("sensors", "GPU\nCPU die\nGone")], _ => &[] };
     for (k, v) in set { w.props.insert(k.to_string(), v.to_string()); }
 }

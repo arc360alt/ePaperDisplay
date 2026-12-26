@@ -11,6 +11,8 @@ pub enum FieldKind {
     Choice(&'static [&'static str]),
     Entity,
     File,
+    /// Some of this computer's temperature sensors, one name per line, in the order shown.
+    Sensors,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Field { pub key: &'static str, pub label: &'static str, pub kind: FieldKind, pub default: &'static str }
@@ -72,6 +74,7 @@ defs! {
     "net" "Network speed" "Computer" '\u{e8d5}' "Download and upload" (176,80) (96,40) false [] net;
     "net_graph" "Network history" "Computer" '\u{e640}' "Traffic over time" (256,112) (104,56) false [ch("dir", "Direction", &["download", "upload"])] net_graph;
     "temps" "Temperatures" "Computer" '\u{e1ff}' "Hottest sensors" (232,112) (120,48) false [] temps;
+    "temp_pick" "Chosen sensors" "Computer" '\u{e1ff}' "Temperatures you pick" (232,112) (120,48) false [live("title", "Title", "Temperatures"), Field { key: "sensors", label: "Sensors", kind: FieldKind::Sensors, default: "" }] temp_pick;
     "temp" "Hottest sensor" "Computer" '\u{f076}' "One big temperature" (112,80) (72,32) false [t("sensor", "Sensor name contains", "")] temp;
     "gpu" "GPU" "Computer" '\u{e333}' "Graphics load" (112,120) (72,32) false [] gpu_w;
     "battery" "Battery" "Computer" '\u{e1a4}' "Charge of this computer" (144,72) (72,32) false [] battery;
@@ -705,13 +708,24 @@ fn net_graph(p: &mut P) {
     let top = h.iter().cloned().fold(10_240.0, f32::max);
     p.graph(l, &format!("{}/s", bytes(v)), &h, Some((0.0, top)));
 }
-fn deg(p: &P, c: f32) -> String { if p.cx.set.imperial { format!("{:.0}°F", c * 1.8 + 32.0) } else { format!("{c:.0}°C") } }
+fn deg(p: &P, c: f32) -> String { p.cx.set.pc_temp(c) }
 fn temps(p: &mut P) {
     if !p.sys_ready() { return; }
     let t = &p.cx.snap.sys.temps;
     if t.is_empty() { return p.empty('\u{e1ff}', "No sensors available on this system"); }
     let r: Vec<_> = t.iter().map(|(n, v)| (n.clone(), deg(p, *v))).collect();
     p.rows("Temperatures", &r);
+}
+/// The names a "Sensors" field holds.
+pub fn chosen(v: &str) -> Vec<&str> { v.lines().map(str::trim).filter(|s| !s.is_empty()).collect() }
+fn temp_pick(p: &mut P) {
+    if !p.sys_ready() { return; }
+    let names = chosen(p.get("sensors"));
+    if names.is_empty() { return p.empty('\u{e1ff}', "Pick sensors in the panel on the right"); }
+    let t = &p.cx.snap.sys.temps;
+    let r: Vec<_> = names.iter().map(|n| (n.to_string(), t.iter().find(|t| t.0 == *n).map_or("–".into(), |t| deg(p, t.1)))).collect();
+    let title = p.get("title").to_string();
+    p.rows(&title, &r);
 }
 fn temp(p: &mut P) {
     if !p.sys_ready() { return; }
