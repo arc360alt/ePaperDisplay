@@ -24,6 +24,8 @@ The computer draws every page and sends finished black-and-white images to the d
 | Home | first scene |
 | Exit | full refresh, clears ghosting |
 
+If the USB port is in the way, stand the display the other way up and set Settings → Display → Orientation to "Upside down". The picture turns over and the dial direction follows.
+
 ### Controlling Home Assistant from the display
 
 On a scene with an "On / off", "Thermostat" or "Entity list" widget, press the dial to start controlling it. The selected item gets a heavy border, or turns white on black in a list.

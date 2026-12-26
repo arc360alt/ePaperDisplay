@@ -258,6 +258,6 @@ impl Studio {
             .child(rule()).child(heading("Display"))
             .child(row("Update data every", every)).child(caption("E-paper wears slightly with each refresh. One minute suits everyday use. Edits and new songs always appear right away."))
             .child(row("Full refresh after", full)).child(caption("Number of quick updates before a flashing refresh clears faint leftovers."))
-            .child(row("Orientation", flip)).into_any_element()
+            .child(row("Orientation", flip)).child(caption("Turn the display around if the charging port is in the way. The dial direction follows.")).into_any_element()
     }
 }

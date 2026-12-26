@@ -367,6 +367,8 @@ static void press(const char *name) {
   auto is = [&](const char *k) { return !strcmp(name, k); };
   {
     Guard g;
+    // Upside down, rolling the dial up turns it the board's "down" way.
+    if (flip && (is("next") || is("prev"))) e.name = name = is("next") ? "prev" : "next";
     int n = max(sceneCount, 1), before = active;
     lastKey = millis();
     if (focused && !reachable()) setFocus(false);
